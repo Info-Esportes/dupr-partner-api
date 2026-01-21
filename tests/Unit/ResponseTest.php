@@ -9,8 +9,22 @@ test('identifies successful responses with SUCCESS status', function () {
   expect($response->isFailed())->toBeFalse();
 });
 
+test('identifies failed responses with non-200 status code', function () {
+  $response = new Response(['status' => 'SUCCESS'], 500);
+
+  expect($response->isSuccess())->toBeFalse();
+  expect($response->isFailed())->toBeTrue();
+});
+
 test('identifies failed responses with FAILURE status', function () {
   $response = new Response(['status' => 'FAILURE', 'message' => 'Error'], 403);
+
+  expect($response->isSuccess())->toBeFalse();
+  expect($response->isFailed())->toBeTrue();
+});
+
+test('identifies failed responses with 200 status but FAILURE status', function () {
+  $response = new Response(['status' => 'FAILURE', 'message' => 'Error'], 200);
 
   expect($response->isSuccess())->toBeFalse();
   expect($response->isFailed())->toBeTrue();

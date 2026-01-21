@@ -26,31 +26,33 @@ beforeEach(function () {
   );
 });
 
-test('generates a valid token', function () {
-  /** @var DuprApiTestContext  $this */
-  $response = $this->client->auth()->generateToken();
+describe('DUPR Partner API Integration Tests', function () {
+  test('generates a valid token', function () {
+    /** @var DuprApiTestContext  $this */
+    $response = $this->client->auth()->generateToken();
 
-  expect($response->isSuccess())->toBeTrue();
-  expect($response->get('result.token'))->not->toBeEmpty();
+    expect($response->isSuccess())->toBeTrue();
+    expect($response->get('result.token'))->not->toBeEmpty();
+  });
+
+  test('retrieves user info', function () {
+    /** @var DuprApiTestContext  $this */
+    $response = $this->client->users()->getUserInfo($this->accountId);
+
+    expect($response->isSuccess())->toBeTrue();
+  })->depends('generates a valid token');
+
+  test('retrieves user details', function () {
+    /** @var DuprApiTestContext  $this */
+    $response = $this->client->users()->getUserDetails($this->accountId);
+
+    expect($response->isSuccess())->toBeTrue();
+  })->depends('generates a valid token');
+
+  test('retrieves user clubs', function () {
+    /** @var DuprApiTestContext  $this */
+    $response = $this->client->users()->getUserClubs($this->accountId);
+
+    expect($response->isSuccess())->toBeTrue();
+  })->depends('generates a valid token');
 });
-
-test('retrieves user info', function () {
-  /** @var DuprApiTestContext  $this */
-  $response = $this->client->users()->getUserInfo($this->accountId);
-
-  expect($response->isSuccess())->toBeTrue();
-})->depends('generates a valid token');
-
-test('retrieves user details', function () {
-  /** @var DuprApiTestContext  $this */
-  $response = $this->client->users()->getUserDetails($this->accountId);
-
-  expect($response->isSuccess())->toBeTrue();
-})->depends('generates a valid token');
-
-test('retrieves user clubs', function () {
-  /** @var DuprApiTestContext  $this */
-  $response = $this->client->users()->getUserClubs($this->accountId);
-
-  expect($response->isSuccess())->toBeTrue();
-})->depends('generates a valid token');
