@@ -1,0 +1,38 @@
+# Dependencies
+/vendor/
+
+# Composer
+/composer.lock
+
+# Testing
+.phpunit.result.cache
+phpunit.xml
+coverage/
+.phpunit.cache/
+
+# IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+credentials.json
+
+# Build & Cache
+build/
+dist/
+*.cache
+.phpstan.cache
+
+# OS
+Thumbs.db
+*.log
