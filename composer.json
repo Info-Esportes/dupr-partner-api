@@ -23,6 +23,10 @@
       "role": "Maintainer"
     }
   ],
+  "scripts": {
+    "test": "pest --testsuite=Unit,Feature",
+    "test:e2e": "pest --testsuite=E2E"
+  },
   "require": {
     "php": "^8.0",
     "ext-json": "*",

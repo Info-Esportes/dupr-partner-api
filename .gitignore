@@ -7,8 +7,8 @@
 # Testing
 .phpunit.result.cache
 phpunit.xml
-coverage/
 .phpunit.cache/
+!phpunit.xml.dist
 
 # IDE
 .DS_Store
