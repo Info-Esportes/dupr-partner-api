@@ -15,7 +15,6 @@ use InfoEsportes\Dupr\PartnerApi\Middlewares\BasicAuthXAuthorizationMiddleware;
 use InfoEsportes\Dupr\PartnerApi\Middlewares\BearerTokenMiddleware;
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Exception\GuzzleException;
-use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\HandlerStack;
 
 /**
@@ -34,11 +33,8 @@ class Client
   ];
 
   private string $baseUrl;
-  private string $clientKey;
-  private string $clientSecret;
   private ?string $accessToken = null;
   private ?int $tokenExpiresAt = null;
-  private string $version;
   private GuzzleClient $httpClient;
 
   // Resource instances
@@ -58,17 +54,15 @@ class Client
    * @param string $clientSecret API client secret
    * @param string $environment Environment to use (uat or production, default: uat)
    * @param string $version API version (default: v1)
+   * @param int $timeout Request timeout in seconds (default: 30)
    */
   public function __construct(
-    string $clientKey,
-    string $clientSecret,
-    string $environment = self::ENV_UAT,
-    string $version = 'v1'
+    private string $clientKey,
+    private string $clientSecret,
+    private string $environment = self::ENV_UAT,
+    private string $version = 'v1',
+    private int $timeout = 30
   ) {
-    $this->clientKey = $clientKey;
-    $this->clientSecret = $clientSecret;
-    $this->version = $version;
-
     // Validate and set environment
     if (!isset(self::ENVIRONMENT_URLS[$environment])) {
       throw new DuprApiException(
@@ -90,7 +84,7 @@ class Client
    * @param array $middlewares Associative array of middleware name => middleware instance
    * @return GuzzleClient
    */
-  private function createGuzzleClient(array $middlewares = []): GuzzleClient
+  private function createGuzzleClient(array $middlewares = [], array $options = []): GuzzleClient
   {
     $stack = HandlerStack::create();
 
@@ -98,66 +92,45 @@ class Client
       $stack->push($middleware, $alias);
     }
 
-    return new GuzzleClient([
-      'handler' => $stack,
-      'base_uri' => $this->baseUrl . '/',
-      'timeout' => 30,
-      'headers' => [
-        'Content-Type' => 'application/json',
-        'Accept' => 'application/json',
+    return new GuzzleClient(array_merge(
+      // This allows that only the timeout is overridden
+      ['timeout' => $this->timeout,],
+      $options,
+      // This ensures that base_uri and headers are always set
+      // because they are the core of the client configuration
+      [
+        'handler' => $stack,
+        'base_uri' => $this->baseUrl . '/',
+        'headers' => [
+          'Content-Type' => 'application/json',
+          'Accept' => 'application/json',
+        ],
       ],
-    ]);
+    ));
   }
 
   /**
    * Authenticate and get access token
    *
-   * @return array
    * @throws DuprApiException
    */
-  private function authenticate(): array
+  private function authenticate(): Response
   {
-    // Create a temporary client with basic auth middleware for authentication
-    $authClient = $this->createGuzzleClient([
-      'basic_auth' => new BasicAuthXAuthorizationMiddleware(
-        $this->clientKey,
-        $this->clientSecret
-      ),
-    ]);
-
-    $endpoint = ltrim(str_replace('{version}', $this->version, 'auth/{version}/token'), '/');
-
+    // Use AuthResource::generateToken to get the token in a consistent way
     try {
-      $response = $authClient->request('POST', $endpoint);
+      $response = $this->auth()->generateToken(skipAutomaticAssociation: true);
 
-      $statusCode = $response->getStatusCode();
-      $body = (string) $response->getBody();
-      $data = json_decode($body, true) ?? [];
-
-      if ($statusCode !== 200) {
-        $exception = new DuprApiException(
-          "Token request returned status {$statusCode}. Response: {$body}"
+      if (!$response->isSuccess()) {
+        throw new DuprApiException(
+          'Token request failed: ' . json_encode($response->toArray())
         );
-        $exception->setContext('Client', 'authenticate', $endpoint);
-        throw $exception;
       }
 
-      return $data;
-    } catch (GuzzleException $e) {
-      $errorMessage = 'Failed to fetch access token: ' . $e->getMessage();
-
-      if ($e instanceof RequestException && $e->getResponse() !== null) {
-        $responseBody = (string) $e->getResponse()->getBody();
-        $errorMessage .= "\nResponse body: " . $responseBody;
-      }
-
-      $exception = new DuprApiException(
-        $errorMessage,
-        $e->getCode(),
-        $e
-      );
-      $exception->setContext('Client', 'authenticate', $endpoint);
-      throw $exception;
+      return $response;
+    } catch (DuprApiException $e) {
+      throw $e;
+    } catch (\Throwable $e) {
+      throw new DuprApiException('Failed to fetch access token: ' . $e->getMessage(), $e->getCode(), $e);
     }
   }
 
@@ -170,35 +143,27 @@ class Client
   private function getToken(): string
   {
     // If we have a valid token, return it
-    if ($this->accessToken !== null && !$this->isTokenExpired()) {
-      return $this->accessToken;
+    if (($accessToken = $this->getAccessToken()) && !$this->isTokenExpired()) {
+      return $accessToken;
     }
 
     // Otherwise, authenticate and get a new token
     $response = $this->authenticate();
 
     // Check for success status and token in result
-    if (isset($response['status']) && $response['status'] === 'SUCCESS' && isset($response['result']['token'])) {
-      $this->accessToken = $response['result']['token'];
+    if ($token = $response->get('result.token')) {
+      $this->setAccessToken($token);
 
       // Parse expiry time if provided
-      if (isset($response['result']['expiry'])) {
-        $expiryTime = strtotime($response['result']['expiry']);
-        if ($expiryTime !== false) {
-          $this->tokenExpiresAt = $expiryTime;
-        } else {
-          $this->tokenExpiresAt = time() + 3600; // Default 1 hour if parsing fails
-        }
-      } else {
-        $this->tokenExpiresAt = time() + 3600; // Default 1 hour
-      }
+      $this->setExpiresAt($response->get('result.expiry'));
 
-      return $this->accessToken;
+      return $this->getAccessToken();
     }
 
     $exception = new DuprApiException(
       'Failed to retrieve access token from response. Response structure: ' . json_encode($response)
     );
+
     $exception->setContext('Client', 'getToken', 'auth/{version}/token');
     throw $exception;
   }
@@ -335,6 +300,24 @@ class Client
   }
 
   /**
+   * Set the token expiration manually
+   */
+  public function setExpiresAt(int|string|null $timestamp): self
+  {
+    if (is_string($timestamp) && ($time = strtotime($timestamp))) {
+      $timestamp = $time;
+    } else if (is_string($timestamp)) {
+      $timestamp = time() + 3600; // Default to 1 hour if parsing fails
+    } else if ($timestamp !== null) {
+      $timestamp = time() + (int) $timestamp; // If integer given, treat as seconds from now
+    }
+
+    $this->tokenExpiresAt = $timestamp;
+
+    return $this;
+  }
+
+  /**
    * Get the current access token
    *
    * @return string|null
@@ -382,6 +365,7 @@ class Client
    * @param array $options Request options
    * @param string|null $resource Resource class name for context
    * @param string|null $resourceMethod Resource method name for context
+   * @param bool $skipAuth Skip automatic authentication (used for token generation)
    * @return Response Response object
    * @throws DuprApiException
    */
@@ -390,22 +374,34 @@ class Client
     string $path,
     array $options = [],
     ?string $resource = null,
-    ?string $resourceMethod = null
+    ?string $resourceMethod = null,
+    bool $skipAuth = false
   ): Response {
     try {
       // Remove leading slash if present to work with base_uri correctly
       $path = ltrim($path, '/');
 
-      // Check if token is expired or not yet obtained
-      if ($this->accessToken === null || $this->isTokenExpired()) {
-        $token = $this->getToken();
-        // Recreate client with valid token
-        $this->httpClient = $this->createGuzzleClient([
-          'api_token' => new BearerTokenMiddleware($token),
+      // If skipAuth is true, use basic auth for token generation
+      if ($skipAuth) {
+        $authClient = $this->createGuzzleClient([
+          'basic_auth' => new BasicAuthXAuthorizationMiddleware(
+            $this->clientKey,
+            $this->clientSecret
+          ),
         ]);
+        $response = $authClient->request($method, $path, $options);
+      } else {
+        // Check if token is expired or not yet obtained
+        if (($token = $this->getToken()) && !$this->isTokenExpired()) {
+          // Recreate client with valid token
+          $this->httpClient = $this->createGuzzleClient([
+            'api_token' => new BearerTokenMiddleware($token),
+          ]);
+        }
+
+        $response = $this->httpClient->request($method, $path, $options);
       }
 
-      $response = $this->httpClient->request($method, $path, $options);
       $httpStatus = $response->getStatusCode();
       $body = (string) $response->getBody();
       $data = json_decode($body, true) ?? [];

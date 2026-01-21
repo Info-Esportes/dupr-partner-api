@@ -21,14 +21,23 @@ class AuthResource extends BaseResource
    * a short-lived access token. Note that the client automatically handles
    * token generation, so you typically don't need to call this method.
    *
+   * @param bool $skipAutomaticAssociation This will skip automatic overwriting the bearer token in the client
    * @return Response Response containing the access token
    * @throws \InfoEsportes\Dupr\PartnerApi\Exceptions\DuprApiException
    */
-  public function generateToken(): Response
+  public function generateToken($skipAutomaticAssociation = false): Response
   {
-    return $this->client->request(
+    $response = $this->client->request(
       'POST',
-      $this->buildPath('/auth/{version}/token')
+      $this->buildPath('/auth/{version}/token'),
+      skipAuth: true
     );
+
+    if (!$skipAutomaticAssociation && $response->isSuccess() && ($token = $response->get('result.token'))) {
+      $this->client->setAccessToken($token);
+      $this->client->setExpiresAt($response->get('result.expiry'));
+    }
+
+    return $response;
   }
 }
